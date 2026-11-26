@@ -8,12 +8,42 @@ const fs = require('fs');
 const path = require('path');
 const { parse } = require('./ownertok.js');
 
-const K = 4921n;
-const tokenOf = (uid, m) => (BigInt(String(uid).slice(0, 5)) * BigInt(m) + K).toString().slice(0, 5);
-// shortcut: 4-digit multiplier scan only (matches every multiplier seen so far); widen if a 5-digit one ever appears
-function reverseMultipliers(uid, token, digits = 4) {
+const SUBTRACTOR = 9719;
+const getN = uid => {
+  const s = String(uid).trim().padStart(4, '0').slice(0, 4);
+  return parseInt(s[0] + s[3] + s[1] + s[2], 10);
+};
+const tokenOf = (uid, m, s = SUBTRACTOR) => {
+  const n = getN(uid);
+  const val = Math.abs(n * Number(m) - s);
+  const str = String(val).padStart(5, '0').slice(0, 5);
+  return str[4] + str.slice(1, 4) + str[0];
+};
+const unswapToken = tok => {
+  const t = String(tok).trim().padStart(5, '0').slice(0, 5);
+  return parseInt(t[4] + t.slice(1, 4) + t[0], 10);
+};
+// Fast interval solver for M in [1, 999999] given (uid, token) and SUBTRACTOR = 9719
+function reverseMultipliers(uid, token) {
+  const n = getN(uid);
+  const tok = String(token).trim().padStart(5, '0').slice(0, 5);
+  const u = unswapToken(tok);
   const hits = [];
-  for (let m = 10 ** (digits - 1); m < 10 ** digits; m++) if (tokenOf(uid, m) === String(token)) hits.push(m);
+  if (n === 0) return hits;
+  for (let k = 0; k <= 5; k++) {
+    const factor = 10 ** k;
+    const loVal = u * factor;
+    const hiVal = (u + 1) * factor - 1;
+    for (const sign of [1, -1]) {
+      const loTarget = sign > 0 ? loVal : -hiVal;
+      const hiTarget = sign > 0 ? hiVal : -loVal;
+      const mLo = Math.max(1, Math.ceil((loTarget + SUBTRACTOR) / n));
+      const mHi = Math.min(999999, Math.floor((hiTarget + SUBTRACTOR) / n));
+      for (let m = mLo; m <= mHi; m++) {
+        if (tokenOf(uid, m) === tok) hits.push(m);
+      }
+    }
+  }
   return hits;
 }
 const normName = s => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -70,7 +100,7 @@ for (const m of msgs) { // a) viewer message carrying uid + token (+ code if wri
   const us = UIDS(m.text), tk = (m.text.match(TOK) || [])[1];
   if (!tk || !us.length) continue;
   const cd = (m.text.match(CODEIN) || [])[1];
-  for (const uid of us) triples.push({ source: 'claim', player: m.author, uid, code: cd ? cd.toUpperCase() : null, token: tk, ts: m.ts });
+  for (const uid of us) triples.push({ uid, token: tk, code: cd ? cd.toUpperCase() : null });
 }
 for (const a of own) { // b) announcement winner name joined to the UIDs that person posted in chat
   if (!a.code || !a.token) continue;
@@ -78,9 +108,17 @@ for (const a of own) { // b) announcement winner name joined to the UIDs that pe
   let match = byName.get(k);
   if (!match) for (const [kk, v] of byName) if (kk.length > 3 && (kk.includes(k) || k.includes(kk))) { match = v; break; }
   if (!match) continue;
-  for (const uid of match) triples.push({ source: 'name-join', player: a.name, uid, code: a.code, token: a.token, ts: a.ts });
+  for (const uid of match) triples.push({ uid, token: a.token, code: a.code });
 }
-fs.writeFileSync(path.join(dir, 'triples.jsonl'), triples.map(t => JSON.stringify(t)).join('\n') + (triples.length ? '\n' : ''));
+// Deduplicate exact (uid, token, code) triples
+const seenTriples = new Set();
+const uniqueTriples = triples.filter(t => {
+  const key = `${t.uid}|${t.token}|${t.code || ''}`;
+  if (seenTriples.has(key)) return false;
+  seenTriples.add(key);
+  return true;
+});
+fs.writeFileSync(path.join(dir, 'triples.jsonl'), uniqueTriples.map(t => JSON.stringify(t)).join('\n') + (uniqueTriples.length ? '\n' : ''));
 
 // 4) per-stream codes.json — verify table codes, reverse-solve unknown ones from triples
 // name-join can pair a winner's announcement with a UID another viewer posted under a similar nickname,

@@ -15,7 +15,7 @@
 */
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
-const FORMULA_CONST = 4921n;                       // first5(UID) * m + 4921, take first 5 digits
+const SUBTRACTOR = 9719;                           // abs(N * m - 9719), pad/slice 5, swap 1st & 5th digit
 let CLIENT_VERSION = '2.20261105.05.01';            // replaced from the watch page when reachable
 
 const arg = (name, def = undefined) => {
@@ -145,10 +145,40 @@ async function pull(videoId, outFile, max, interval) {
 }
 
 // ---------- claim parsing / verification ----------
-const tokenOf = (uid, m) => (BigInt(String(uid).slice(0, 5)) * BigInt(m) + FORMULA_CONST).toString().slice(0, 5);
-function reverseMultipliers(uid, token, digits = 4) {
+const getN = uid => {
+  const s = String(uid).trim().padStart(4, '0').slice(0, 4);
+  return parseInt(s[0] + s[3] + s[1] + s[2], 10);
+};
+const tokenOf = (uid, m, s = SUBTRACTOR) => {
+  const n = getN(uid);
+  const val = Math.abs(n * Number(m) - s);
+  const str = String(val).padStart(5, '0').slice(0, 5);
+  return str[4] + str.slice(1, 4) + str[0];
+};
+const unswapToken = tok => {
+  const t = String(tok).trim().padStart(5, '0').slice(0, 5);
+  return parseInt(t[4] + t.slice(1, 4) + t[0], 10);
+};
+function reverseMultipliers(uid, token) {
+  const n = getN(uid);
+  const tok = String(token).trim().padStart(5, '0').slice(0, 5);
+  const u = unswapToken(tok);
   const hits = [];
-  for (let m = 10 ** (digits - 1); m < 10 ** digits; m++) if (tokenOf(uid, m) === String(token)) hits.push(m);
+  if (n === 0) return hits;
+  for (let k = 0; k <= 5; k++) {
+    const factor = 10 ** k;
+    const loVal = u * factor;
+    const hiVal = (u + 1) * factor - 1;
+    for (const sign of [1, -1]) {
+      const loTarget = sign > 0 ? loVal : -hiVal;
+      const hiTarget = sign > 0 ? hiVal : -loVal;
+      const mLo = Math.max(1, Math.ceil((loTarget + SUBTRACTOR) / n));
+      const mHi = Math.min(999999, Math.floor((hiTarget + SUBTRACTOR) / n));
+      for (let m = mLo; m <= mHi; m++) {
+        if (tokenOf(uid, m) === tok) hits.push(m);
+      }
+    }
+  }
   return hits;
 }
 function parseClaims(text) {

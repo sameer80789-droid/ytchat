@@ -68,8 +68,9 @@ node build_data.js chat.jsonl
 ## codes.json
 
 The giftcode → multiplier table (same data as the panel/API `codes.json`). Formula behind
-everything: `token = first5( UID[:5] * multiplier + 4921 )`. When `scan` prints `REVERSED m=XXXX`
-for a new code, add `"CODE": XXXX` here and to the panel + API tables.
+everything: permute first 4 digits of UID `[d0, d1, d2, d3] -> [d0, d3, d1, d2]` as `N`, compute
+`abs(N * multiplier - 9719)`, zero-pad to 5 digits, slice first 5 chars, and swap 1st & 5th digits.
+When `scan` prints `REVERSED m=XXXX` for a new code, add `"CODE": XXXX` here and to the panel + API tables.
 
 ## Notes / limits
 
